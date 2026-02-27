@@ -1,0 +1,19 @@
+# Virtual environments
+bp_env/
+venv/
+.venv/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+
+# Data generated at runtime
+data/persistent_db

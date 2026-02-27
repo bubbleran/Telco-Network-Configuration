@@ -128,7 +128,7 @@ def find_value_in_gnb(var: Annotated[str, "Variable to search for in the GNB con
 
 
 @tool
-def calc_weighted_average(df: Annotated[dict, "Input DataFrame (in dict format)"], weight1: Annotated[float, "Weight for column index 1"],  weight2: Annotated[float, "Weight for column index 2"], current_param_value: Annotated[int, "Value to match in the first column (used as pivot)"]):
+def calc_weighted_average(df: Annotated[Union[dict, str], "Input DataFrame (in dict format or string representation)"], weight1: Annotated[float, "Weight for column index 1"],  weight2: Annotated[float, "Weight for column index 2"], current_param_value: Annotated[Union[int, float], "Value to match in the first column (used as pivot)"]):
     """
     Calculates relative Weighted Average Gains based on a pivot parameter value.
 
@@ -145,7 +145,10 @@ def calc_weighted_average(df: Annotated[dict, "Input DataFrame (in dict format)"
         str: Formatted string of the resulting DataFrame showing percentage changes and weighted gains.
     """
 
-    # Convert input dictionary to DataFrame
+    # Convert input to DataFrame, handling string representations from LLM
+    if isinstance(df, str):
+        import ast
+        df = ast.literal_eval(df)
     df = pd.DataFrame(df)
 
     # Identify the pivot row based on the provided current_param_value

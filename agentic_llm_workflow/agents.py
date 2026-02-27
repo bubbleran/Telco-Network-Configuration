@@ -103,6 +103,31 @@ def init_agent():
     return llm
 
 
+import re
+
+def _llm_sql(llm, prompt, db_type="historical"):
+    """
+    Generates SQL via the LLM as plain text (not tool calling) and executes it.
+    This avoids an NVIDIA API bug where tool call arguments containing
+    single-quoted strings are silently truncated.
+    """
+    sql_prompt = (
+        prompt
+        + "\n\nIMPORTANT: Do NOT call any tools. Respond with ONLY the raw SQL query, "
+        "no explanation, no markdown fences, no prefixes."
+    )
+    response = llm.invoke([HumanMessage(content=sql_prompt)])
+    sql = response.content.strip()
+    sql = re.sub(r"^```\w*\n?", "", sql)
+    sql = re.sub(r"\n?```$", "", sql)
+    sql = sql.strip().rstrip(";")
+
+    if db_type == "historical":
+        return execute_historical_sql.invoke(sql)
+    else:
+        return execute_xapp_sql.invoke(sql)
+
+
 def monitoring_agent(state: State) -> State:
     """
     5G Network Monitoring Agent for LangGraph.
@@ -161,7 +186,7 @@ def monitoring_agent(state: State) -> State:
             You should only print the dataframe, with column names, received from the execute_xapp_sql tool in following format: "data_frame : ,explanation: "'''
 
         # Invoke LLM agent
-        llm_response = llm_agent.invoke({"messages": prompt})
+        llm_response = llm_agent.invoke({"messages": prompt}, config={"recursion_limit": 100})
         average_kpis_df = llm_response["messages"][-2].content if hasattr(llm_response["messages"][-1], "content") else None
         # print(average_kpis_df)
 
@@ -216,7 +241,7 @@ def monitoring_agent(state: State) -> State:
             You should only print the dataframe, with column names, received from the execute_xapp_sql tool in following format: "data_frame : ,explanation: "'''
 
         # Invoke LLM agent
-        llm_response = llm_agent.invoke({"messages": prompt})
+        llm_response = llm_agent.invoke({"messages": prompt}, config={"recursion_limit": 100})
         average_kpis_df = llm_response["messages"][-2].content if hasattr(llm_response["messages"][-1], "content") else None
         # print(average_kpis_df)
         
@@ -272,7 +297,7 @@ def monitoring_agent(state: State) -> State:
             You should only print the dataframe, with column names, received from the execute_xapp_sql tool in following format: "data_frame : ,explanation: "'''
 
         # Invoke LLM agent
-        llm_response = llm_agent.invoke({"messages": prompt})
+        llm_response = llm_agent.invoke({"messages": prompt}, config={"recursion_limit": 100})
         average_kpis_df = llm_response["messages"][-2].content if hasattr(llm_response["messages"][-1], "content") else None
         # print(average_kpis_df)
         
@@ -327,7 +352,7 @@ def monitoring_agent(state: State) -> State:
             You should only print the dataframe, with column names, received from the execute_xapp_sql tool in following format: "data_frame : ,explanation: "'''
 
         # Invoke LLM agent
-        llm_response = llm_agent.invoke({"messages": prompt})
+        llm_response = llm_agent.invoke({"messages": prompt}, config={"recursion_limit": 100})
         average_kpis_df = llm_response["messages"][-2].content if hasattr(llm_response["messages"][-1], "content") else None
         # print(average_kpis_df)
         
@@ -382,7 +407,7 @@ def monitoring_agent(state: State) -> State:
             You should only print the dataframe, with column names, received from the execute_xapp_sql tool in following format: "data_frame : ,explanation: "'''
 
         # Invoke LLM agent            
-        llm_response = llm_agent.invoke({"messages": prompt})
+        llm_response = llm_agent.invoke({"messages": prompt}, config={"recursion_limit": 100})
         average_kpis_df = llm_response["messages"][-2].content if hasattr(llm_response["messages"][-1], "content") else None
         # print(average_kpis_df)
 
@@ -475,7 +500,7 @@ def config_agent(state: State) -> State:
     Parameter: <detected_TOPIC>
     '''
 
-    llm_response = llm_agent.invoke({"messages": prompt0})
+    llm_response = llm_agent.invoke({"messages": prompt0}, config={"recursion_limit": 100})
     param = llm_response["messages"][-1].content
 
     try:
@@ -502,7 +527,7 @@ def config_agent(state: State) -> State:
 
                 Make sure to follow the sample output format very strictly.'''
 
-            llm_response = llm_agent.invoke({"messages": prompt1})
+            llm_response = llm_agent.invoke({"messages": prompt1}, config={"recursion_limit": 100})
             p0_nominal = int(llm_response["messages"][-1].content.split(":")[-1].strip().strip(".").strip("(){}"))
             if p0_nominal not in config["p0_nominal_values"]:
                 raise ValueError(f"Extracted value {param} is not in the allowed values {config['p0_nominal_values']}")
@@ -518,20 +543,15 @@ def config_agent(state: State) -> State:
 
         try:
             # Prompt the agent to construct and execute SQL query on historical database
-            prompt2 = f''' Your task is to create a SQL query, execute it using the execute_historical_sql tool to get the proper result dataframe, and return the resulting answer dataframe. \
-            If you get error, make another call with proper SQL to the tool to get proper answer.
+            prompt2 = f''' Your task is to create a SQL query.
             There is a table called "kpis" with columns "Parameter", "Value", "snr", "bitrate_DL". \
             Write an SQL query which does the following:
                 1. Filter rows where "Parameter" value is "P0 Nominal".
                 2. Find average of "bitrate_DL" and "snr", FOR EACH of these distinct "Value" separately: {config['p0_nominal_values']}.  
             The SQL query should return me these columns in the given order: "p0_nominal", "Average_of_bitrate_DL", "Average_of_snr". 
-            Also add filter to remove the rows where "snr" and "bitrate_DL" values are 0. \
-            You should only print the dataframe, with column names, received from the execute_historical_sql tool in following format: "data_frame : ,explanation: "
-            If your first call gets error, make sure to rerun with full SQL again to get proper response from the SQL Query.'''
+            Also add filter to remove the rows where "snr" and "bitrate_DL" values are 0.'''
 
-            llm_response = llm_agent.invoke({"messages": prompt2})
-            # print(llm_response)
-            average_kpis_df = llm_response["messages"][-2].content if hasattr(llm_response["messages"][-1], "content") else None
+            average_kpis_df = _llm_sql(llm, prompt2, db_type="historical")
             print("results dataframe: ", average_kpis_df)
 
         except Exception as e:
@@ -555,7 +575,7 @@ def config_agent(state: State) -> State:
             4. `current_param_value`: {p0_nominal}
             Use the tool to calculate the weighted average gain. Return **only** the resulting DataFrame as the output.'''
 
-            llm_response = llm_agent.invoke({"messages":[prompt3]})
+            llm_response = llm_agent.invoke({"messages":[prompt3]}, config={"recursion_limit": 100})
             weighted_avg = llm_response['messages'][-2].content
 
         except Exception as e:
@@ -598,7 +618,7 @@ def config_agent(state: State) -> State:
             bitrate increase is calculated with Weighted average method and the best performing value compared to the current P0 nominal value, is -86."
             '''
 
-            llm_response = llm_agent.invoke({"messages": prompt4}) 
+            llm_response = llm_agent.invoke({"messages": prompt4}, config={"recursion_limit": 100}) 
             vars_new["p0_nominal"] = int(float(llm_response["messages"][-1].content.split('Answer: ')[1].split(',')[0]))
             # print(llm_response[""])
             # Return success state with updated parameter suggestion
@@ -627,7 +647,7 @@ def config_agent(state: State) -> State:
                 value: 12
                 
                 Make sure to follow the sample output format strictly.'''
-            llm_response = llm_agent.invoke({"messages": prompt1})
+            llm_response = llm_agent.invoke({"messages": prompt1}, config={"recursion_limit": 100})
             dl_carrierBandwidth = int(llm_response["messages"][-1].content.split(":")[-1].strip().strip(".").strip("(){}"))
         
         except Exception as e:
@@ -640,20 +660,15 @@ def config_agent(state: State) -> State:
         
         try:
             # Prompt the agent to construct and execute SQL query on historical database
-            prompt2 = f''' Your task is to create a SQL query, execute it using the execute_historical_sql tool to get the proper result dataframe, and return the resulting answer dataframe. \
-            If you get error, make another call with proper SQL to the tool to get proper answer.
+            prompt2 = f''' Your task is to create a SQL query.
             There is a table called "kpis" with columns "Parameter", "Value", "snr", "bitrate_DL". \
             Write an SQL query which does the following:
                 1. Filter rows where "Parameter" value is "Number of Physical Resource Blocks (PRBs)".
                 2. Find average of "bitrate_DL" and "snr", FOR EACH of these distinct "Value" separately: {config['dl_carrierBandwidth_values']}. 
             The SQL query should return me these columns in the given order: "dl_carrierBandwidth", "Average_of_bitrate_DL", "Average_of_snr". 
-            Also add filter to remove the rows where "snr" and "bitrate_DL" values are 0. \
-            You should only print the dataframe, with column names, received from the execute_historical_sql tool in following format: "data_frame : ,explanation: "
-            If your first call gets error, make sure to rerun with full SQL again to get proper response from the SQL Query.'''
+            Also add filter to remove the rows where "snr" and "bitrate_DL" values are 0.'''
 
-            llm_response = llm_agent.invoke({"messages": prompt2})
-            # print(llm_response)
-            average_kpis_df = llm_response["messages"][-2].content if hasattr(llm_response["messages"][-1], "content") else None
+            average_kpis_df = _llm_sql(llm, prompt2, db_type="historical")
             print("results dataframe: ", average_kpis_df)
 
         except Exception as e:
@@ -676,7 +691,7 @@ def config_agent(state: State) -> State:
             4. `current_param_value`: {dl_carrierBandwidth}
             Use the tool to calculate the weighted average gain. Return **only** the resulting DataFrame as the output.'''
             
-            llm_response = llm_agent.invoke({"messages":[prompt3]})
+            llm_response = llm_agent.invoke({"messages":[prompt3]}, config={"recursion_limit": 100})
             weighted_avg = llm_response['messages'][-2].content
 
         except Exception as e:
@@ -719,7 +734,7 @@ def config_agent(state: State) -> State:
             bitrate increase is calculated with Weighted average method and the best performing value compared to the current P0 nominal value, is -84."
             '''
 
-            llm_response = llm_agent.invoke({"messages": prompt4})
+            llm_response = llm_agent.invoke({"messages": prompt4}, config={"recursion_limit": 100})
             vars_new["dl_carrierBandwidth"]  = int(float(llm_response["messages"][-1].content.split('Answer: ')[1].split(',')[0]))
             return {"next": "Validation Agent", "agent_id": "config_agent", "messages": state["messages"]+[("assistant", llm_response["messages"][-1].content)], "average_kpis_df": average_kpis_df, "weighted_average_gain":weighted_avg, "vars_current": state["vars_current"], "vars_new": vars_new}
 
@@ -746,7 +761,7 @@ def config_agent(state: State) -> State:
                 
                 Make sure to follow the sample output format strictly.'''
             
-            llm_response = llm_agent.invoke({"messages": prompt1})
+            llm_response = llm_agent.invoke({"messages": prompt1}, config={"recursion_limit": 100})
             ul_carrierBandwidth = int(llm_response["messages"][-1].content.split(":")[-1].strip().strip(".").strip("(){}"))
 
         except Exception as e:
@@ -759,20 +774,15 @@ def config_agent(state: State) -> State:
 
         try:
 
-            prompt2 = f''' Your task is to create a SQL query, execute it using the execute_historical_sql tool to get the proper result dataframe, and return the resulting answer dataframe. \
-            If you get error, make another call with proper SQL to the tool to get proper answer.
+            prompt2 = f''' Your task is to create a SQL query.
             There is a table called "kpis" with columns "Parameter", "Value", "retx", "bitrate_UL". 
             Write an SQL query which does the following:
                 1. Filter rows where "Parameter" value is "UL_Number of Physical Resource Blocks (PRBs)".
                 2. Find average of "bitrate_UL" and "retx", FOR EACH of these distinct "Value" separately: {config['ul_carrierBandwidth_values']}
             The SQL query should return me these columns in the given order: "ul_carrierBandwidth", "Average_of_bitrate_UL", "Average_of_retx". 
-            Also add filter to remove the rows where "retx" and "bitrate_UL" values are 0. 
-            You should only print the dataframe, with column names, received from the execute_historical_sql tool in following format: "data_frame : ,explanation: "
-            If your first call gets error, make sure to rerun with full SQL again to get proper response from the SQL Query.'''
+            Also add filter to remove the rows where "retx" and "bitrate_UL" values are 0.'''
 
-            llm_response = llm_agent.invoke({"messages": prompt2})
-            # print(llm_response)
-            average_kpis_df = llm_response["messages"][-2].content if hasattr(llm_response["messages"][-1], "content") else None
+            average_kpis_df = _llm_sql(llm, prompt2, db_type="historical")
             print("results dataframe: ", average_kpis_df)
 
         except Exception as e:
@@ -795,7 +805,7 @@ def config_agent(state: State) -> State:
             4. `current_param_value`: {ul_carrierBandwidth}
             Use the tool to calculate the weighted average gain. Return **only** the resulting DataFrame as the output.'''
             
-            llm_response = llm_agent.invoke({"messages":[prompt3]})
+            llm_response = llm_agent.invoke({"messages":[prompt3]}, config={"recursion_limit": 100})
             weighted_avg = llm_response['messages'][-2].content
 
         except Exception as e:
@@ -838,7 +848,7 @@ def config_agent(state: State) -> State:
             itrate increase is calculated with Weighted average method and the best performing value compared to the current P0 nominal value, is -84."
             '''
 
-            llm_response = llm_agent.invoke({"messages": prompt4})
+            llm_response = llm_agent.invoke({"messages": prompt4}, config={"recursion_limit": 100})
             vars_new["ul_carrierBandwidth"] = int(float(llm_response["messages"][-1].content.split('Answer: ')[1].split(',')[0]))
             return {"next": "Validation Agent", "agent_id": "config_agent", "messages": state["messages"]+[("assistant", llm_response["messages"][-1].content)], "average_kpis_df": average_kpis_df, "weighted_average_gain":weighted_avg, "vars_current": state["vars_current"], "vars_new": vars_new}
 
@@ -868,7 +878,7 @@ def config_agent(state: State) -> State:
                 
                 Make sure to follow the sample output format strictly.'''
 
-            llm_response = llm_agent.invoke({"messages": prompt1})
+            llm_response = llm_agent.invoke({"messages": prompt1}, config={"recursion_limit": 100})
             att_tx = int(llm_response["messages"][-1].content.split(":")[-1].strip().strip(".").strip("(){}"))
 
         except Exception as e:
@@ -881,8 +891,7 @@ def config_agent(state: State) -> State:
 
         try:
             # Prompt the agent to construct and execute SQL query on historical database
-            prompt2 = f''' Your task is to create a SQL query, execute it using the execute_historical_sql tool to get the proper result dataframe, and return the resulting answer dataframe. \
-            If you get error, make another call with proper SQL to the tool to get proper answer.
+            prompt2 = f''' Your task is to create a SQL query.
             There is a table called "kpis" with columns "Parameter", "Value", "snr", "bitrate_DL". \
             The Value column shows the value of the corresponding Parameter.
             Write an SQL query which does the following:
@@ -890,13 +899,9 @@ def config_agent(state: State) -> State:
                 2. Find average of "bitrate_DL" and "snr", FOR EACH of these distinct "Value" separately: {config['att_tx_values']}. 
             The SQL query should return me these columns in the given order: "att_tx", "Average_of_bitrate_DL", "Average_of_snr". 
             Order rows by DESCENDING order of "att_tx"
-            Also add filter to remove the rows where "snr" and "bitrate_DL" values are 0. 
-            You should only print the dataframe, with column names, received from the execute_historical_sql tool in following format: "data_frame : ,explanation: "
-            If your first call gets error, make sure to rerun with full SQL again to get proper response from the SQL Query.'''
+            Also add filter to remove the rows where "snr" and "bitrate_DL" values are 0.'''
 
-            
-            llm_response = llm_agent.invoke({"messages": prompt2})
-            average_kpis_df = llm_response["messages"][-2].content if hasattr(llm_response["messages"][-1], "content") else None
+            average_kpis_df = _llm_sql(llm, prompt2, db_type="historical")
         except Exception as e:
             error_message = f"""Error: 🚨 Failed to create or run SQL on historical database.
                 LLM Raw Response: {llm_response["messages"][-1].content}
@@ -919,7 +924,7 @@ def config_agent(state: State) -> State:
             4. `current_param_value`: {att_tx}
             Use the tool to calculate the weighted average gain. Return **only** the resulting DataFrame as the output.'''
         
-            llm_response = llm_agent.invoke({"messages":[prompt3]})
+            llm_response = llm_agent.invoke({"messages":[prompt3]}, config={"recursion_limit": 100})
             # print(llm_response)
             weighted_avg = llm_response['messages'][-2].content
 
@@ -963,7 +968,7 @@ def config_agent(state: State) -> State:
             bitrate increase is calculated with Weighted average method and the best performing value compared to the current P0 nominal value, is -84."
             '''
 
-            llm_response = llm_agent.invoke({"messages": prompt4})
+            llm_response = llm_agent.invoke({"messages": prompt4}, config={"recursion_limit": 100})
             vars_new["att_tx"] = int(float(llm_response["messages"][-1].content.split('Answer: ')[1].split(',')[0]))
             return {"next": "Validation Agent", "agent_id": "config_agent", "messages": state["messages"]+[("assistant", llm_response["messages"][-1].content)], "average_kpis_df": average_kpis_df, "weighted_average_gain":weighted_avg, "vars_current": state["vars_current"], "vars_new": vars_new}
 
@@ -991,7 +996,7 @@ def config_agent(state: State) -> State:
             
             Make sure to follow the sample output format strictly.'''
 
-            llm_response = llm_agent.invoke({"messages": prompt1})
+            llm_response = llm_agent.invoke({"messages": prompt1}, config={"recursion_limit": 100})
             att_rx = int(llm_response["messages"][-1].content.split(":")[-1].strip().strip(".").strip("(){}"))
 
         except Exception as e:
@@ -1004,21 +1009,16 @@ def config_agent(state: State) -> State:
 
         try:
             # Prompt the agent to construct and execute SQL query on historical database
-            prompt2 = f''' Your task is to create a SQL query, execute it using the execute_historical_sql tool to get the proper result dataframe, and return the resulting answer dataframe. \
-            If you get error, make another call with proper SQL to the tool to get proper answer.
+            prompt2 = f''' Your task is to create a SQL query.
             There is a table called "kpis" with columns "Parameter", "Value", "retx", "bitrate_UL". 
             Write an SQL query which does the following:
                 1. Filter rows where "Parameter" value is "att_rx".
                 2. Find average of "bitrate_UL" and "retx", FOR EACH of these distinct "Value" separately: {config['att_rx_values']}
             The SQL query should return me these columns in the given order: "att_rx", "Average_of_bitrate_UL", "Average_of_retx". 
             Order rows by DESCENDING order of "att_rx"
-            Also add filter to remove the rows where "retx" and "bitrate_UL" values are 0. 
-            You should only print the dataframe, with column names, received from the execute_historical_sql tool in following format: "data_frame : ,explanation: "
-            If your first call gets error, make sure to rerun with full SQL again to get proper response from the SQL Query.'''
+            Also add filter to remove the rows where "retx" and "bitrate_UL" values are 0.'''
 
-            llm_response = llm_agent.invoke({"messages": prompt2})
-            # print(llm_response)
-            average_kpis_df = llm_response["messages"][-2].content if hasattr(llm_response["messages"][-1], "content") else None
+            average_kpis_df = _llm_sql(llm, prompt2, db_type="historical")
             print("results dataframe: ", average_kpis_df)
         except Exception as e:
             error_message = f"""Error: 🚨 Failed to create or run SQL on historical database.
@@ -1043,7 +1043,7 @@ def config_agent(state: State) -> State:
             4. `current_param_value`: {att_rx}
             Use the tool to calculate the weighted average gain. Return **only** the resulting DataFrame as the output.'''
             # print(prompt3)
-            llm_response = llm_agent.invoke({"messages":[prompt3]})
+            llm_response = llm_agent.invoke({"messages":[prompt3]}, config={"recursion_limit": 100})
             weighted_avg = llm_response['messages'][-2].content
         
         except Exception as e:
@@ -1086,7 +1086,7 @@ def config_agent(state: State) -> State:
             bitrate increase is calculated with Weighted average method and the best performing value compared to the current P0 nominal value, is -84."
             '''
 
-            llm_response = llm_agent.invoke({"messages": prompt4})
+            llm_response = llm_agent.invoke({"messages": prompt4}, config={"recursion_limit": 100})
             vars_new["att_rx"] = int(float(llm_response["messages"][-1].content.split('Answer: ')[1].split(',')[0]))
             return {"next": "Validation Agent", "agent_id": "config_agent", "messages": state["messages"]+[("assistant", llm_response["messages"][-1].content)], "average_kpis_df": average_kpis_df, "weighted_average_gain":weighted_avg, "vars_current": state["vars_current"], "vars_new": vars_new}
 
@@ -1181,7 +1181,7 @@ def valid_agent(state: State) -> State:
             The SQL query should return me these columns in this order: "p0_nominal","Average_of_bitrate_dl", "Average_of_snr". 
             You should only print the dataframe, with column names, received from the execute_xapp_sql tool in following format: "data_frame : ,explanation: "'''
 
-            llm_response = llm_agent.invoke({"messages": prompt2})
+            llm_response = llm_agent.invoke({"messages": prompt2}, config={"recursion_limit": 100})
             average_kpis_df = llm_response["messages"][-2].content if hasattr(llm_response["messages"][-1], "content") else None
             print(average_kpis_df)
             yield "✅ Aggregrated data based on new KPI values"
@@ -1211,7 +1211,7 @@ def valid_agent(state: State) -> State:
             4. `current_param_value`: {state["vars_current"]["p0_nominal"]}
             Use the tool to calculate the weighted average gain. Return **only** the resulting DataFrame as the output.'''
 
-            llm_response = llm_agent.invoke({"messages":[prompt3]})
+            llm_response = llm_agent.invoke({"messages":[prompt3]}, config={"recursion_limit": 100})
             weighted_avg = llm_response['messages'][-2].content
             print(weighted_avg)
 
@@ -1278,7 +1278,7 @@ def valid_agent(state: State) -> State:
             The SQL query should return me these columns in this order: "dl_carrierBandwidth","Average_of_bitrate_dl", "Average_of_snr". 
             You should only print the dataframe, with column names, received from the execute_xapp_sql tool in following format: "data_frame : ,explanation: "'''
 
-            llm_response = llm_agent.invoke({"messages": prompt2})
+            llm_response = llm_agent.invoke({"messages": prompt2}, config={"recursion_limit": 100})
             average_kpis_df = llm_response["messages"][-2].content if hasattr(llm_response["messages"][-1], "content") else None
             print(average_kpis_df)
             yield "✅ Aggregrated data based on new KPI values"
@@ -1309,7 +1309,7 @@ def valid_agent(state: State) -> State:
             4. `current_param_value`: {state["vars_current"]["dl_carrierBandwidth"]}
             Use the tool to calculate the weighted average gain. Return **only** the resulting DataFrame as the output.'''
             
-            llm_response = llm_agent.invoke({"messages":[prompt3]})
+            llm_response = llm_agent.invoke({"messages":[prompt3]}, config={"recursion_limit": 100})
             weighted_avg = llm_response['messages'][-2].content
             # print(llm_response)
             print(weighted_avg)
@@ -1376,7 +1376,7 @@ def valid_agent(state: State) -> State:
             The SQL query should return me these columns in this order: "ul_carrierBandwidth","Average_of_bitrate_ul", "Average_of_retx". 
             You should only print the dataframe, with column names, received from the execute_xapp_sql tool in following format: "data_frame : ,explanation: "'''
 
-            llm_response = llm_agent.invoke({"messages": prompt2})
+            llm_response = llm_agent.invoke({"messages": prompt2}, config={"recursion_limit": 100})
             average_kpis_df = llm_response["messages"][-2].content if hasattr(llm_response["messages"][-1], "content") else None
             print(average_kpis_df)
             yield "✅ Aggregrated data based on new KPI values"
@@ -1407,7 +1407,7 @@ def valid_agent(state: State) -> State:
             4. `current_param_value`: {state["vars_current"]["ul_carrierBandwidth"]}
             Use the tool to calculate the weighted average gain. Return **only** the resulting DataFrame as the output.'''
             
-            llm_response = llm_agent.invoke({"messages":[prompt3]})
+            llm_response = llm_agent.invoke({"messages":[prompt3]}, config={"recursion_limit": 100})
             weighted_avg = llm_response['messages'][-2].content
             # print(llm_response)
             print(weighted_avg)
@@ -1474,7 +1474,7 @@ def valid_agent(state: State) -> State:
             The SQL query should return me these columns in this order: "att_tx","Average_of_bitrate_dl", "Average_of_snr". 
             You should only print the dataframe, with column names, received from the execute_xapp_sql tool in following format: "data_frame : ,explanation: "'''
 
-            llm_response = llm_agent.invoke({"messages": prompt2})
+            llm_response = llm_agent.invoke({"messages": prompt2}, config={"recursion_limit": 100})
             average_kpis_df = llm_response["messages"][-2].content if hasattr(llm_response["messages"][-1], "content") else None
             print(average_kpis_df)
             yield "✅ Aggregrated data based on new KPI values"
@@ -1503,7 +1503,7 @@ def valid_agent(state: State) -> State:
             3. `weight2`: {weight2}
             4. `current_param_value`: {state["vars_current"]["att_tx"]}
             Use the tool to calculate the weighted average gain. Return **only** the resulting DataFrame as the output.'''
-            llm_response = llm_agent.invoke({"messages":[prompt3]})
+            llm_response = llm_agent.invoke({"messages":[prompt3]}, config={"recursion_limit": 100})
             weighted_avg = llm_response['messages'][-2].content
             print(weighted_avg)
 
@@ -1570,7 +1570,7 @@ def valid_agent(state: State) -> State:
             The SQL query should return me these columns in this order: "att_rx","Average_of_bitrate_ul", "Average_of_retx". 
             You should only print the dataframe, with column names, received from the execute_xapp_sql tool in following format: "data_frame : ,explanation: "'''
 
-            llm_response = llm_agent.invoke({"messages": prompt2})
+            llm_response = llm_agent.invoke({"messages": prompt2}, config={"recursion_limit": 100})
             average_kpis_df = llm_response["messages"][-2].content if hasattr(llm_response["messages"][-1], "content") else None
             print(average_kpis_df)
             yield "✅ Aggregrated data based on new KPI values"
@@ -1600,7 +1600,7 @@ def valid_agent(state: State) -> State:
             4. `current_param_value`: {state["vars_current"]["att_rx"]}
             Use the tool to calculate the weighted average gain. Return **only** the resulting DataFrame as the output.'''
             
-            llm_response = llm_agent.invoke({"messages":[prompt3]})
+            llm_response = llm_agent.invoke({"messages":[prompt3]}, config={"recursion_limit": 100})
             weighted_avg = llm_response['messages'][-2].content
 
             # Convert the result into a DataFrame and extract the numerical gain value
