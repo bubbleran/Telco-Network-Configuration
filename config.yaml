@@ -20,7 +20,7 @@ nim_llm_port: 8000 # port where the NIM endpoint is available
 ## Set the parameters of LLM (for both API catalog endpoints and locally hosted NIMs)
 llm_temp: 0 
 llm_top_p: 0.7
-llm_max_tokens: 1024
+llm_max_tokens: 4096
 
 
 ########################## Network Environment Parameters ##########################
